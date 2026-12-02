@@ -6523,3 +6523,5 @@ Las Vegas,2026-12-01,Latitude 5520,Microsoft Windows 11 Pro 26H2,STANDARD-RMM,2:
 Las Vegas,2026-12-01,Latitude 5520,Microsoft Windows 11 Pro 26H2,STANDARD-RMM,2:34 PM,2:54 PM,00:19:45,Success
 Orlando,2026-12-01,Dell Pro 14 PC14250,Microsoft Windows 11 Pro 26H2,Kforce-STD-ADMIN,5:36 PM,6:01 PM,00:25:46,Success
 Las Vegas,2026-12-01,ThinkPad L14 Gen 1,Microsoft Windows 11 Pro 26H2,Default-Profile,2:52 PM,3:21 PM,00:28:46,Success
+Orlando,2026-12-02,Dell Pro 14 PC14250,Microsoft Windows 11 Pro 26H2,Kforce-STD-ADMIN,9:59 AM,10:30 AM,00:30:48,SoftwareError
+Dallas,2026-12-02,Latitude 5440,Microsoft Windows 11 Pro 26H2,Kforce-STD-ADMIN,9:06 AM,9:34 AM,00:28:24,Success
