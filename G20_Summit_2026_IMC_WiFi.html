@@ -725,8 +725,11 @@
     });
     // "Current" only while showing live data; a replayed moment or the final report shows that moment's count.
     const cliLbl = useLive() ? 'Current Wi-Fi clients' : 'Wi-Fi clients';
-    $('k-clilbl').textContent = cliLbl;
-    $('k-clients').textContent = any ? num(clients) : '–';
+    // Final report at rest (not playing, clock at the end): the network is down now, so the tile reads 0;
+    // while playing it shows the count at the replayed moment. The label stays the same either way.
+    const atRest = STATIC && !playTimer && i === lastIdx();
+    $('k-clilbl').textContent = STATIC ? 'Wi-Fi clients online' : cliLbl;
+    $('k-clients').textContent = atRest ? '0' : any ? num(clients) : '–';
     let peak = null, peakI = null;
     for (let j = i0; j <= Math.min(rangeIdx()[1], lastIdx(), i); j++) { const v = sumKits('c', j); if (v != null && (peak == null || v > peak)) { peak = v; peakI = j; } }
     // Peak count on one line, its date and time on the line under it (numeric date, 12-14).
@@ -1030,7 +1033,7 @@
     btn.innerHTML = PAUSE_ICON + ' Pause'; btn.classList.add('on');
     setIdx(a, false);
     playTimer = setInterval(() => {
-      if (idx >= top) { stop(); if (!STATIC) setIdx(lastIdx(), true); return; }
+      if (idx >= top) { stop(); if (!STATIC) setIdx(lastIdx(), true); else drawPanels(); return; }
       setIdx(Math.min(top, idx + jump), false);
     }, frame);
   }
