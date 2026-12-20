@@ -38,6 +38,21 @@
   .dash-since { font-size: 15px; font-weight: 400; color: #94a3b8; letter-spacing: 0.3px; }
   .dash-subtitle { font-size: 11px; color: #60a5fa; text-transform: uppercase; letter-spacing: 0.8px; margin-top: 3px; }
   .dash-subtitle span { color: #f59e0b; font-weight: 500; }
+  /* ---- Replay (history playback) controls ---- */
+  .replay-bar { display: flex; align-items: center; gap: 12px; background: #1a1d27; border: 1px solid #2d3148; border-radius: 10px; padding: 8px 14px; margin-bottom: 12px; }
+  .replay-btn { appearance: none; border: 1px solid #2d3148; background: #12151d; color: #e2e8f0; font-size: 12px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; padding: 7px 14px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+  .replay-btn:hover { background: #1e2433; }
+  .replay-btn.primary { background: #f59e0b; color: #0f1117; border-color: #f59e0b; }
+  .replay-btn.primary:hover { background: #fbbf24; }
+  .replay-speed { display: inline-flex; background: #12151d; border: 1px solid #2d3148; border-radius: 8px; padding: 2px; }
+  .replay-speed button { appearance: none; border: none; background: transparent; color: #94a3b8; font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+  .replay-speed button.on { background: #1e2433; color: #fff; }
+  .replay-scrub { flex: 1; min-width: 160px; accent-color: #f59e0b; cursor: pointer; }
+  .replay-date { font-size: 13px; font-weight: 700; color: #f59e0b; letter-spacing: .5px; white-space: nowrap; min-width: 150px; text-align: right; font-variant-numeric: tabular-nums; }
+  .replay-label { font-size: 10px; color: #94a3b8; text-transform: uppercase; letter-spacing: .8px; white-space: nowrap; }
+  .replay-banner { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 900; text-align: center; padding: 6px 0; font-size: 12px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #0f1117; background: #f59e0b; }
+  body.replaying .replay-banner { display: block; }
+  body.replaying .monitor-frame { outline: 3px solid #f59e0b; outline-offset: -3px; }
   .lab-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; flex: 1; min-height: 620px; }
   .lab-card { background: #1a1d27; border: 1px solid #2d3148; border-radius: 10px; padding: 14px 18px; display: flex; flex-direction: column; min-height: 360px; }
   .lab-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
@@ -170,6 +185,7 @@
 </style>
 </head>
 <body>
+<div class="replay-banner" id="replayBanner">Replay &nbsp;·&nbsp; <span id="replayBannerDate"></span> &nbsp;·&nbsp; not live data</div>
 <div class="monitor-frame">
   <div class="dash-header" style="justify-content:space-between;">
     <div>
@@ -180,6 +196,17 @@
       <div style="font-size:11px;color:#e2e8f0;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:3px;">Local Date & Time</div>
       <div id="clockDisplay" style="font-size:18px;font-weight:600;color:#ffffff;"></div>
     </div>
+  </div>
+  <div class="replay-bar" id="replayBar">
+    <button class="replay-btn primary" id="replayPlay">&#9654; Play History</button>
+    <button class="replay-btn" id="replayExit" style="display:none;">Exit Replay</button>
+    <div class="replay-speed" id="replaySpeed">
+      <button data-x="1" class="on">1x</button><button data-x="3">3x</button><button data-x="10">10x</button>
+    </div>
+    <span class="replay-label" id="replayStartLbl"></span>
+    <input type="range" class="replay-scrub" id="replayScrub" min="0" max="0" value="0" step="1">
+    <span class="replay-label" id="replayEndLbl"></span>
+    <div class="replay-date" id="replayDate">Live</div>
   </div>
   <div class="lab-grid" id="labGrid">
     <div style="color:#6b7280;font-size:14px;padding:20px;">Loading data...</div>
@@ -221,6 +248,16 @@ let latestFiltered = [];
 let panelOpenLab = null;
 let panelMode = null;   // 'lab' | 'zones'
 let lastLoadTime = null;
+
+/* ---------- Replay (history playback) ----------
+   The board can replay its own history. A virtual clock (replayNow) stands in for
+   the real one; every time-dependent view reads boardNow() so the tiles, windows,
+   active dots and Most Recent Entry all recompute against the simulated moment.
+   Rows later than the virtual clock are hidden. Live mode is untouched: when
+   replayNow is null, boardNow() is simply the real clock. */
+let replayNow = null;        // Date while replaying, null when live
+let allLoadedRows = [];      // full CSV as last fetched (unsliced)
+function boardNow() { return replayNow ? new Date(replayNow.getTime()) : new Date(); }
 let rotationIndex = -1; // -1 = overview, 0..n = tile index in LABS
 const EXCLUDED = ['TEST', 'DC', 'PRODUCTIONSC'];
 
@@ -319,14 +356,14 @@ function parseRowDate(row) {
 function isToday(row) {
   const d = parseRowDate(row);
   if (!d) return false;
-  const now = new Date();
+  const now = boardNow();
   return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
 }
 
 function isRecent(row, days) {
   const d = parseRowDate(row);
   if (!d) return false;
-  const cutoff = new Date();
+  const cutoff = boardNow();
   cutoff.setDate(cutoff.getDate() - days);
   return d >= cutoff;
 }
@@ -420,6 +457,7 @@ function formatGB(totalGB) {
 }
 
 function nowInTZ(tz) {
+  if (replayNow) return new Date(replayNow.getTime());
   try {
     const parts = new Intl.DateTimeFormat('en-US', {
       timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -445,6 +483,10 @@ function isLabActive(labRows, lab) {
     if (d && (!latest || d > latest)) latest = d;
   });
   if (!latest) return false;
+  if (replayNow) {
+    // Replay runs a day at a time: "active" = imaged on the simulated day.
+    return latest.getFullYear() === now.getFullYear() && latest.getMonth() === now.getMonth() && latest.getDate() === now.getDate();
+  }
   const ageMin = (now - latest) / 60000;
   return ageMin <= ACTIVE_WINDOW_MIN && ageMin >= -10;
 }
@@ -677,7 +719,10 @@ async function loadData() {
     const res = await fetch(rawUrl);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const text = await res.text();
-    buildDashboard(parseCSV(text));
+    allLoadedRows = parseCSV(text);
+    replayInitRange();
+    if (replayNow) { replayRender(); return; }   // a live refresh must not yank the viewer out of a replay
+    buildDashboard(allLoadedRows);
     if (panelMode === 'lab' && panelOpenLab) renderPanelContents(panelOpenLab);
     else if (panelMode === 'zones') renderZonePanel();
   } catch(e) {
@@ -687,6 +732,114 @@ async function loadData() {
 
 loadData();
 setInterval(loadData, 300000);
+
+/* ---------- Replay engine ---------- */
+let replayTimer = null, replaySpeedX = 1, replayDays = [];   // replayDays = sorted distinct dates (ms at local midnight)
+const REPLAY_TICK_MS = 1000;   // one simulated day per tick at 1x
+
+function dayKey(d){ return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+
+function replayInitRange() {
+  const set = new Set();
+  allLoadedRows.forEach(r => {
+    if (EXCLUDED.includes(getLocation(r['ServerName'] || ''))) return;
+    const d = parseRowDate(r); if (d) set.add(dayKey(d));
+  });
+  replayDays = [...set].sort((a,b)=>a-b);
+  const sc = document.getElementById('replayScrub');
+  if (!sc || !replayDays.length) return;
+  sc.max = replayDays.length - 1;
+  const f = ms => { const d = new Date(ms); return `${d.getMonth()+1}/${d.getDate()}/${String(d.getFullYear()).slice(2)}`; };
+  document.getElementById('replayStartLbl').textContent = f(replayDays[0]);
+  document.getElementById('replayEndLbl').textContent   = f(replayDays[replayDays.length-1]);
+  if (!replayNow) sc.value = sc.max;
+}
+
+// Render the board as of the virtual clock: feed buildDashboard only rows at/before that moment.
+function replayRender() {
+  const end = new Date(replayNow.getFullYear(), replayNow.getMonth(), replayNow.getDate(), 23, 59, 59);
+  const sliced = allLoadedRows.filter(r => { const d = parseRowDate(r); return d && d <= end; });
+  buildDashboard(sliced);
+  if (panelMode === 'lab' && panelOpenLab) renderPanelContents(panelOpenLab);
+  else if (panelMode === 'zones') renderZonePanel();
+  const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const mo = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const label = `${days[replayNow.getDay()]} ${mo[replayNow.getMonth()]} ${replayNow.getDate()}, ${replayNow.getFullYear()}`;
+  document.getElementById('replayDate').textContent = label;
+  document.getElementById('replayBannerDate').textContent = label;
+  const idx = replayDays.indexOf(dayKey(replayNow));
+  if (idx >= 0) document.getElementById('replayScrub').value = idx;
+}
+
+function replaySetIndex(i) {
+  if (!replayDays.length) return;
+  i = Math.max(0, Math.min(replayDays.length - 1, i));
+  replayNow = new Date(replayDays[i]);
+  replayRender();
+}
+
+function replayEnter(startIdx) {
+  if (!replayDays.length) return;
+  document.body.classList.add('replaying');
+  document.getElementById('replayExit').style.display = '';
+  pauseRotation();                       // freeze the tile spotlight while replaying
+  if (typeof showOverview === 'function') { rotationIndex = -1; showOverview(); }
+  replaySetIndex(startIdx);
+}
+
+function replayTickStep() {
+  const idx = replayDays.indexOf(dayKey(replayNow));
+  if (idx < 0 || idx >= replayDays.length - 1) { replayPause(); return; }   // reached the present
+  replaySetIndex(idx + 1);
+}
+
+function replayPlay() {
+  if (!replayDays.length) return;
+  if (!replayNow) replayEnter(0);                         // start from the first recorded day
+  else if (replayDays.indexOf(dayKey(replayNow)) >= replayDays.length - 1) replaySetIndex(0); // at end: restart
+  clearInterval(replayTimer);
+  replayTimer = setInterval(replayTickStep, REPLAY_TICK_MS / replaySpeedX);
+  const b = document.getElementById('replayPlay'); b.innerHTML = '&#10074;&#10074; Pause'; b.dataset.playing = '1';
+}
+
+function replayPause() {
+  clearInterval(replayTimer); replayTimer = null;
+  const b = document.getElementById('replayPlay'); b.innerHTML = '&#9654; Play'; b.dataset.playing = '';
+}
+
+function replayExitToLive() {
+  replayPause();
+  replayNow = null;
+  document.body.classList.remove('replaying');
+  document.getElementById('replayExit').style.display = 'none';
+  document.getElementById('replayDate').textContent = 'Live';
+  document.getElementById('replayPlay').innerHTML = '&#9654; Play History';
+  buildDashboard(allLoadedRows);
+  if (panelMode === 'lab' && panelOpenLab) renderPanelContents(panelOpenLab);
+  else if (panelMode === 'zones') renderZonePanel();
+  replayInitRange();
+  resumeRotation();
+}
+
+(function wireReplay(){
+  const play = document.getElementById('replayPlay');
+  const exit = document.getElementById('replayExit');
+  const sc   = document.getElementById('replayScrub');
+  const sp   = document.getElementById('replaySpeed');
+  if (!play) return;
+  play.addEventListener('click', () => { if (play.dataset.playing) replayPause(); else replayPlay(); });
+  exit.addEventListener('click', replayExitToLive);
+  sc.addEventListener('input', () => {              // dragging the scrubber scrubs the timeline
+    const i = parseInt(sc.value, 10);
+    if (!replayNow) replayEnter(i); else replaySetIndex(i);
+    if (play.dataset.playing) replayPause();
+  });
+  sp.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    sp.querySelectorAll('button').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    replaySpeedX = parseInt(b.dataset.x, 10) || 1;
+    if (play.dataset.playing) { clearInterval(replayTimer); replayTimer = setInterval(replayTickStep, REPLAY_TICK_MS / replaySpeedX); }
+  }));
+})();
 
 function updateClock() {
   const now = new Date();
@@ -991,6 +1144,21 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLabPa
   .clock-label { font-size: 10px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.8px; }
   .clock-value { font-size: 16px; font-weight: 600; color: #ffffff; }
 
+  /* ---- Replay (history playback) controls ---- */
+  .replay-bar { display: flex; align-items: center; gap: 12px; background: #1a1d27; border: 1px solid #2d3148; border-radius: 10px; padding: 8px 14px; margin-bottom: 12px; }
+  .replay-btn { appearance: none; border: 1px solid #2d3148; background: #12151d; color: #e2e8f0; font-size: 12px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; padding: 7px 14px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+  .replay-btn:hover { background: #1e2433; }
+  .replay-btn.primary { background: #f59e0b; color: #0f1117; border-color: #f59e0b; }
+  .replay-btn.primary:hover { background: #fbbf24; }
+  .replay-speed { display: inline-flex; background: #12151d; border: 1px solid #2d3148; border-radius: 8px; padding: 2px; }
+  .replay-speed button { appearance: none; border: none; background: transparent; color: #94a3b8; font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+  .replay-speed button.on { background: #1e2433; color: #fff; }
+  .replay-scrub { flex: 1; min-width: 160px; accent-color: #f59e0b; cursor: pointer; }
+  .replay-date { font-size: 13px; font-weight: 700; color: #f59e0b; letter-spacing: .5px; white-space: nowrap; min-width: 150px; text-align: right; font-variant-numeric: tabular-nums; }
+  .replay-label { font-size: 10px; color: #94a3b8; text-transform: uppercase; letter-spacing: .8px; white-space: nowrap; }
+  .replay-banner { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 900; text-align: center; padding: 6px 0; font-size: 12px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: #0f1117; background: #f59e0b; }
+  body.replaying .replay-banner { display: block; }
+  body.replaying .monitor-frame { outline: 3px solid #f59e0b; outline-offset: -3px; }
   .lab-grid { display: grid; gap: 14px; flex: 1; min-height: 620px; }
   .lab-card { background: #1a1d27; border: 1px solid #2d3148; border-radius: 10px; padding: 14px 18px; display: flex; flex-direction: column; min-height: 360px; cursor: pointer; }
   .lab-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
@@ -1099,6 +1267,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLabPa
 </head>
 <body>
 
+<div class="replay-banner" id="replayBanner">Replay &nbsp;·&nbsp; <span id="replayBannerDate"></span> &nbsp;·&nbsp; not live data</div>
 <div class="monitor-frame" id="frame">
   <div class="dash-header">
     <div>
@@ -1111,6 +1280,17 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLabPa
     </div>
   </div>
 
+  <div class="replay-bar" id="replayBar">
+    <button class="replay-btn primary" id="replayPlay">&#9654; Play History</button>
+    <button class="replay-btn" id="replayExit" style="display:none;">Exit Replay</button>
+    <div class="replay-speed" id="replaySpeed">
+      <button data-x="1" class="on">1x</button><button data-x="3">3x</button><button data-x="10">10x</button>
+    </div>
+    <span class="replay-label" id="replayStartLbl"></span>
+    <input type="range" class="replay-scrub" id="replayScrub" min="0" max="0" value="0" step="1">
+    <span class="replay-label" id="replayEndLbl"></span>
+    <div class="replay-date" id="replayDate">Live</div>
+  </div>
   <div class="lab-grid" id="branchGrid"><div class="error">Loading data...</div></div>
 
   <div class="summary-bar-wrap">
@@ -1174,6 +1354,15 @@ const MIX_TOP_N         = 4;    // profiles shown in the mix tile
 
 let latestRows = [];
 let lastLoadTime = null;
+
+/* ---------- Replay (history playback) ----------
+   A virtual clock (replayNow) stands in for the real one; every time-dependent view
+   reads boardNow() so tiles, windows, active dots and Most Recent Entry recompute against
+   the simulated day. Rows later than the virtual clock are hidden. Live mode is untouched:
+   when replayNow is null, boardNow() is simply the real clock. */
+let replayNow = null;
+let allLoadedRows = [];
+function boardNow() { return replayNow ? new Date(replayNow.getTime()) : new Date(); }
 let panelMode = null;
 let panelOpenBranch = null;
 let rotationIndex = -1;
@@ -1217,7 +1406,7 @@ function rowFinish(r) { return buildDate(r['Date'], r['FinishTime']); }
 function isRecent(row, days) {
   const d = rowStart(row);
   if (!d) return false;
-  const cutoff = new Date();
+  const cutoff = boardNow();
   cutoff.setDate(cutoff.getDate() - days);
   return d >= cutoff;
 }
@@ -1262,6 +1451,7 @@ function localTimeFor(branch) {
 }
 
 function nowInTZ(tz) {
+  if (replayNow) return new Date(replayNow.getTime());
   try {
     const parts = new Intl.DateTimeFormat('en-US', {
       timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -1283,6 +1473,10 @@ function isBranchActive(rows, branch) {
     if (d && (!latest || d > latest)) latest = d;
   });
   if (!latest) return false;
+  if (replayNow) {
+    // Replay runs a day at a time: "active" = profiled on the simulated day.
+    return latest.getFullYear() === now.getFullYear() && latest.getMonth() === now.getMonth() && latest.getDate() === now.getDate();
+  }
   const ageMin = (now - latest) / 60000;
   return ageMin <= ACTIVE_WINDOW_MIN && ageMin >= -10;
 }
@@ -1336,7 +1530,7 @@ function buildDashboard(rows) {
 
   branches.forEach(branch => {
     const bRows   = rows.filter(r => r['BranchName'] === branch);
-    const today   = new Date(); today.setHours(0,0,0,0);
+    const today   = boardNow(); today.setHours(0,0,0,0);
     const rToday  = bRows.filter(r => { const d = rowStart(r); return d && d >= today; });
     const r7      = bRows.filter(r => isRecent(r, 7));
     const r30     = bRows.filter(r => isRecent(r, 30));
@@ -1537,6 +1731,112 @@ document.getElementById('detailPanel').addEventListener('click', e => { if (e.ta
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closePanel(); });
 document.getElementById('summarySide').addEventListener('click', openMixPanel);
 
+/* ---------- Replay engine ---------- */
+let replayTimer = null, replaySpeedX = 1, replayDays = [];
+const REPLAY_TICK_MS = 1000;   // one simulated day per tick at 1x
+function dayKey(d){ return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+
+function replayInitRange() {
+  const set = new Set();
+  allLoadedRows.forEach(r => {
+    if (EXCLUDED.includes(normalizeBranch(r['BranchName']).toUpperCase())) return;
+    const d = rowStart(r); if (d) set.add(dayKey(d));
+  });
+  replayDays = [...set].sort((a,b)=>a-b);
+  const sc = document.getElementById('replayScrub');
+  if (!sc || !replayDays.length) return;
+  sc.max = replayDays.length - 1;
+  const f = ms => { const d = new Date(ms); return `${d.getMonth()+1}/${d.getDate()}/${String(d.getFullYear()).slice(2)}`; };
+  document.getElementById('replayStartLbl').textContent = f(replayDays[0]);
+  document.getElementById('replayEndLbl').textContent   = f(replayDays[replayDays.length-1]);
+  if (!replayNow) sc.value = sc.max;
+}
+
+function replayRender() {
+  const end = new Date(replayNow.getFullYear(), replayNow.getMonth(), replayNow.getDate(), 23, 59, 59);
+  const sliced = allLoadedRows.filter(r => { const d = rowStart(r); return d && d <= end; });
+  buildDashboard(sliced);
+  if (panelMode === 'branch' && panelOpenBranch) renderBranchPanel(panelOpenBranch);
+  else if (panelMode === 'mix') renderMixPanel();
+  const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const mo = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const label = `${days[replayNow.getDay()]} ${mo[replayNow.getMonth()]} ${replayNow.getDate()}, ${replayNow.getFullYear()}`;
+  document.getElementById('replayDate').textContent = label;
+  document.getElementById('replayBannerDate').textContent = label;
+  const idx = replayDays.indexOf(dayKey(replayNow));
+  if (idx >= 0) document.getElementById('replayScrub').value = idx;
+}
+
+function replaySetIndex(i) {
+  if (!replayDays.length) return;
+  i = Math.max(0, Math.min(replayDays.length - 1, i));
+  replayNow = new Date(replayDays[i]);
+  replayRender();
+}
+
+function replayEnter(startIdx) {
+  if (!replayDays.length) return;
+  document.body.classList.add('replaying');
+  document.getElementById('replayExit').style.display = '';
+  pauseRotation();
+  if (typeof showOverview === 'function') { rotationIndex = -1; showOverview(); }
+  replaySetIndex(startIdx);
+}
+
+function replayTickStep() {
+  const idx = replayDays.indexOf(dayKey(replayNow));
+  if (idx < 0 || idx >= replayDays.length - 1) { replayPause(); return; }
+  replaySetIndex(idx + 1);
+}
+
+function replayPlay() {
+  if (!replayDays.length) return;
+  if (!replayNow) replayEnter(0);
+  else if (replayDays.indexOf(dayKey(replayNow)) >= replayDays.length - 1) replaySetIndex(0);
+  clearInterval(replayTimer);
+  replayTimer = setInterval(replayTickStep, REPLAY_TICK_MS / replaySpeedX);
+  const b = document.getElementById('replayPlay'); b.innerHTML = '&#10074;&#10074; Pause'; b.dataset.playing = '1';
+}
+
+function replayPause() {
+  clearInterval(replayTimer); replayTimer = null;
+  const b = document.getElementById('replayPlay'); b.innerHTML = '&#9654; Play'; b.dataset.playing = '';
+}
+
+function replayExitToLive() {
+  replayPause();
+  replayNow = null;
+  document.body.classList.remove('replaying');
+  document.getElementById('replayExit').style.display = 'none';
+  document.getElementById('replayDate').textContent = 'Live';
+  document.getElementById('replayPlay').innerHTML = '&#9654; Play History';
+  buildDashboard(allLoadedRows);
+  if (panelMode === 'branch' && panelOpenBranch) renderBranchPanel(panelOpenBranch);
+  else if (panelMode === 'mix') renderMixPanel();
+  replayInitRange();
+  resumeRotation();
+}
+
+(function wireReplay(){
+  const play = document.getElementById('replayPlay');
+  const exit = document.getElementById('replayExit');
+  const sc   = document.getElementById('replayScrub');
+  const sp   = document.getElementById('replaySpeed');
+  if (!play) return;
+  play.addEventListener('click', () => { if (play.dataset.playing) replayPause(); else replayPlay(); });
+  exit.addEventListener('click', replayExitToLive);
+  sc.addEventListener('input', () => {
+    const i = parseInt(sc.value, 10);
+    if (!replayNow) replayEnter(i); else replaySetIndex(i);
+    if (play.dataset.playing) replayPause();
+  });
+  sp.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    sp.querySelectorAll('button').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    replaySpeedX = parseInt(b.dataset.x, 10) || 1;
+    if (play.dataset.playing) { clearInterval(replayTimer); replayTimer = setInterval(replayTickStep, REPLAY_TICK_MS / replaySpeedX); }
+  }));
+})();
+
 function updateClock() {
   document.getElementById('clock').textContent = new Intl.DateTimeFormat('en-US', {
     weekday:'long', month:'long', day:'numeric', year:'numeric',
@@ -1558,7 +1858,10 @@ async function loadData() {
   try {
     const res = await fetch(CSV_URL);
     const text = await res.text();
-    buildDashboard(parseCSV(text));
+    allLoadedRows = parseCSV(text);
+    replayInitRange();
+    if (replayNow) { replayRender(); return; }   // a live refresh must not yank the viewer out of a replay
+    buildDashboard(allLoadedRows);
     if (panelMode === 'branch' && panelOpenBranch) renderBranchPanel(panelOpenBranch);
     else if (panelMode === 'mix') renderMixPanel();
   } catch (e) {
